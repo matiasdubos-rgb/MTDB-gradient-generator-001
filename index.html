@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>mtdb Gradient Generator - Total Control</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; cursor: none; }
+        canvas { display: block; width: 100vw; height: 100vh; }
+
+        /* Animaciones de la UI */
+        .fade-ui {
+            transition: opacity 0.8s ease, transform 0.8s cubic-bezier(0.4, 0, 0.2, 1), visibility 0.8s;
+            opacity: 1;
+            visibility: visible;
+        }
+
+        .fade-ui.hidden {
+            opacity: 0;
+            visibility: hidden;
+            transform: translate(-50%, -48%) scale(0.95); 
+            pointer-events: none;
+        }
+
+        #header-title {
+            position: absolute;
+            top: 40px;
+            width: 100%;
+            text-align: center;
+            color: white;
+            font-size: 14px;
+            font-weight: 200;
+            letter-spacing: 12px;
+            text-transform: uppercase;
+            pointer-events: none;
+            z-index: 10;
+            opacity: 0.5;
+        }
+
+        /* Panel Central Oscuro */
+        #controls {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 280px;
+            padding: 30px;
+            background: rgba(10, 10, 10, 0.9); /* Más oscuro y sólido */
+            backdrop-filter: blur(30px);
+            -webkit-backdrop-filter: blur(30px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 32px;
+            color: white;
+            box-shadow: 0 40px 100px rgba(0, 0, 0, 0.9);
+            z-index: 100;
+            max-height: 90vh;
+            overflow-y: auto;
+        }
+
+        h3 { margin: 0 0 20px 0; font-size: 9px; text-transform: uppercase; letter-spacing: 4px; opacity: 0.25; text-align: center; }
+        
+        .control-group { margin-bottom: 22px; }
+        .control-group label { display: flex; justify-content: space-between; font-size: 8px; margin-bottom: 6px; opacity: 0.4; text-transform: uppercase; letter-spacing: 1px; }
+        
+        input[type=range] {
+            width: 100%;
+            cursor: pointer;
+            accent-color: #ffffff;
+            background: rgba(255,255,255,0.1);
+            height: 3px;
+            appearance: none;
+            outline: none;
+            border-radius: 2px;
+            margin-bottom: 8px;
+        }
+
+        .section-title { font-weight: 600; font-size: 10px; margin-bottom: 12px; display: block; color: rgba(255,255,255,0.8); letter-spacing: 1px; text-transform: uppercase; border-bottom: 1px solid rgba(255,255,255,0.05); padding-bottom: 5px;}
+        
+        body.ui-visible { cursor: default; }
+        #controls::-webkit-scrollbar { width: 0px; } /* Escondemos scrollbar para limpieza */
+    </style>
+</head>
+<body class="ui-visible">
+
+    <div id="header-title" class="fade-ui">mtdb Gradient Generator</div>
+
+    <div id="controls" class="fade-ui">
+        <h3>Engine Settings</h3>
+        
+        <!-- DYNAMICS -->
+        <div class="control-group">
+            <span class="section-title">Dynamics</span>
+            <label>Flow Speed</label>
+            <input type="range" id="speed" min="0" max="20.0" step="0.05" value="1.0">
+            <label>Noise Scale</label>
+            <input type="range" id="noiseScale" min="0.1" max="6.0" step="0.1" value="0.8">
+            <label>Sharpness</label>
+            <input type="range" id="sharpness" min="0.0" max="1.0" step="0.01" value="0.0">
+        </div>
+
+        <!-- LAYER 1 -->
+        <div class="control-group">
+            <span class="section-title">Shadows (L1)</span>
+            <label>Hue</label>
+            <input type="range" id="h1" min="0" max="360" value="0">
+            <label>Brightness</label>
+            <input type="range" id="b1" min="0" max="100" value="8">
+        </div>
+
+        <!-- LAYER 2 -->
+        <div class="control-group">
+            <span class="section-title">Midtones (L2)</span>
+            <label>Hue</label>
+            <input type="range" id="h2" min="0" max="360" value="0">
+            <label>Brightness</label>
+            <input type="range" id="b2" min="0" max="100" value="30">
+        </div>
+
+        <!-- LAYER 3 -->
+        <div class="control-group">
+            <span class="section-title">Highlights (L3)</span>
+            <label>Hue</label>
+            <input type="range" id="h3" min="0" max="360" value="0">
+            <label>Brightness</label>
+            <input type="range" id="b3" min="0" max="100" value="92">
+        </div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+    <script id="vertexShader" type="x-shader/x-vertex">
+        varying vec2 vUv;
+        void main() {
+            vUv = uv;
+            gl_Position = vec4(position, 1.0);
+        }
+    </script>
+
+    <script id="fragmentShader" type="x-shader/x-fragment">
+        precision highp float;
+        varying vec2 vUv;
+        uniform float uTime;
+        uniform float uSpeed;
+        uniform float uNoiseScale;
+        uniform float uSharpness;
+        uniform vec2 uResolution;
+        uniform vec3 uColor1;
+        uniform vec3 uColor2;
+        uniform vec3 uColor3;
+
+        vec3 mod289(vec3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+        vec2 mod289(vec2 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+        vec3 permute(vec3 x) { return mod289(((x*34.0)+1.0)*x); }
+
+        float snoise(vec2 v) {
+            const vec4 C = vec4(0.211324865405187, 0.366025403784439, -0.577350269189626, 0.024390243902439);
+            vec2 i  = floor(v + dot(v, C.yy) );
+            vec2 x0 = v -   i + dot(i, C.xx);
+            vec2 i1 = (x0.x > x0.y) ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+            vec4 x12 = x0.xyxy + C.xxzz;
+            x12.xy -= i1;
+            i = mod289(i);
+            vec3 p = permute( permute( i.y + vec3(0.0, i1.y, 1.0 )) + i.x + vec3(0.0, i1.x, 1.0 ));
+            vec3 m = max(0.5 - vec3(dot(x0,x0), dot(x12.xy,x12.xy), dot(x12.zw,x12.zw)), 0.0);
+            m = m*m*m*m;
+            vec3 x = 2.0 * fract(p * C.www) - 1.0;
+            vec3 h = abs(x) - 0.5;
+            vec3 ox = floor(x + 0.5);
+            vec3 a0 = x - ox;
+            m *= 1.79284291400159 - 0.85373472095314 * ( a0*a0 + h*h );
+            vec3 g;
+            g.x  = a0.x  * x0.x  + h.x  * x0.y;
+            g.yz = a0.yz * x12.xz + h.yz * x12.yw;
+            return 130.0 * dot(m, g);
+        }
+
+        float random(vec2 st) {
+            return fract(sin(dot(st.xy, vec2(12.9898,78.233))) * 43758.5453123);
+        }
+
+        void main() {
+            vec2 uv = vUv;
+            float ratio = uResolution.x / uResolution.y;
+            vec2 scaledUv = vec2(uv.x * ratio, uv.y);
+            float t = uTime * uSpeed;
+            
+            float n1_raw = snoise(scaledUv * uNoiseScale + t * 0.05) * 0.5 + 0.5;
+            float n2_raw = snoise(scaledUv * (uNoiseScale * 1.5) - t * 0.03) * 0.5 + 0.5;
+
+            float edge = 0.5 * (1.0 - uSharpness * 0.98); 
+            float n1 = smoothstep(0.5 - edge, 0.5 + edge, n1_raw);
+            float n2 = smoothstep(0.5 - edge, 0.5 + edge, n2_raw);
+
+            vec3 color = mix(uColor1, uColor2, n1);
+            color = mix(color, uColor3, n2);
+            
+            float highlight = smoothstep(0.4, 0.5, n1 * n2) * (1.0 - n1);
+            color = mix(color, vec3(1.0), highlight * uSharpness * 0.15);
+
+            float noiseScale = 850.0; 
+            vec2 grainUv = floor(uv * noiseScale) / noiseScale;
+            float grain = random(grainUv); 
+            color += (grain - 0.3) * 0.05; 
+            
+            gl_FragColor = vec4(color, 1.0);
+        }
+    </script>
+
+    <script>
+        // --- LÓGICA UI (AUTO-HIDE 2S) ---
+        let idleTimer;
+        const uiElements = document.querySelectorAll('.fade-ui');
+        function showUI() {
+            uiElements.forEach(el => el.classList.remove('hidden'));
+            document.body.classList.add('ui-visible');
+            clearTimeout(idleTimer);
+            idleTimer = setTimeout(hideUI, 2000); 
+        }
+        function hideUI() {
+            uiElements.forEach(el => el.classList.add('hidden'));
+            document.body.classList.remove('ui-visible');
+        }
+        window.addEventListener('mousemove', showUI);
+        window.addEventListener('mousedown', showUI);
+
+        // --- MOTOR ---
+        function hslToRgb(h, s, l) {
+            h /= 360; s /= 100; l /= 100;
+            let r, g, b;
+            const hue2rgb = (p, q, t) => {
+                if (t < 0) t += 1; if (t > 1) t -= 1;
+                if (t < 1/6) return p + (q - p) * 6 * t;
+                if (t < 1/2) return q;
+                if (t < 2/3) return p + (q - p) * (2/3 - t) * 6;
+                return p;
+            };
+            const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+            const p = 2 * l - q;
+            r = hue2rgb(p, q, h + 1/3); g = hue2rgb(p, q, h); b = hue2rgb(p, q, h - 1/3);
+            return new THREE.Vector3(r, g, b);
+        }
+
+        const scene = new THREE.Scene();
+        const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        const uniforms = {
+            uTime: { value: 0.0 },
+            uSpeed: { value: 1.0 },
+            uNoiseScale: { value: 0.8 },
+            uSharpness: { value: 0.0 },
+            uResolution: { value: new THREE.Vector2(window.innerWidth, window.innerHeight) },
+            uColor1: { value: new THREE.Vector3() },
+            uColor2: { value: new THREE.Vector3() },
+            uColor3: { value: new THREE.Vector3() }
+        };
+
+        function updateUI() {
+            uniforms.uNoiseScale.value = parseFloat(document.getElementById('noiseScale').value);
+            uniforms.uSpeed.value = parseFloat(document.getElementById('speed').value);
+            uniforms.uSharpness.value = parseFloat(document.getElementById('sharpness').value);
+            
+            const sync = (idH, idB, uniform) => {
+                const h = document.getElementById(idH).value;
+                const b = document.getElementById(idB).value;
+                // Si el hue es mayor a 0, damos una saturación del 30% para que se note el color
+                const s = h > 0 ? 30 : 0;
+                uniform.value.copy(hslToRgb(h, s, b));
+            };
+
+            sync('h1', 'b1', uniforms.uColor1);
+            sync('h2', 'b2', uniforms.uColor2);
+            sync('h3', 'b3', uniforms.uColor3);
+        }
+
+        const material = new THREE.ShaderMaterial({
+            uniforms,
+            vertexShader: document.getElementById('vertexShader').textContent,
+            fragmentShader: document.getElementById('fragmentShader').textContent
+        });
+
+        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
+        scene.add(mesh);
+
+        document.querySelectorAll('input').forEach(i => i.addEventListener('input', updateUI));
+
+        function animate(time) {
+            uniforms.uTime.value = time * 0.001;
+            renderer.render(scene, camera);
+            requestAnimationFrame(animate);
+        }
+
+        window.addEventListener('resize', () => {
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            uniforms.uResolution.value.set(window.innerWidth, window.innerHeight);
+        });
+
+        updateUI();
+        animate();
+        showUI(); 
+    </script>
+</body>
+</html>
